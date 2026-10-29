@@ -14,6 +14,7 @@ from db.finance_db import (
 )
 from utils.jwt_auth import get_current_user
 from utils.supabase_client import supabase
+from utils.notifications.event_bus import EventBus
 
 router = APIRouter()
 
@@ -67,6 +68,43 @@ async def process_payment_endpoint(
         if not updated_payment:
             raise HTTPException(status_code=400, detail="Payment record not found or already processed")
             
+        # Trigger Events:
+        # 1. Worker Flow 7: PAYMENT_CLEARED
+        # 2. Worker Flow 8: PAYMENT_PROCESSED
+        try:
+            worker_id = str(updated_payment.get("worker_id", ""))
+            amt = float(updated_payment.get("amount", 0))
+            txn_ref = payload.transaction_reference or "TXN_PROCESSED"
+            
+            if worker_id:
+                # 1. Payment cleared notification
+                EventBus.publish_event(
+                    event_name="PAYMENT_CLEARED",
+                    user_id=worker_id,
+                    payload={
+                        "payment": {
+                            "amount": amt,
+                            "transaction_id": txn_ref,
+                            "status": "CLEARED"
+                        }
+                    }
+                )
+
+                # 2. Payment processed notification
+                EventBus.publish_event(
+                    event_name="PAYMENT_PROCESSED",
+                    user_id=worker_id,
+                    payload={
+                        "payment": {
+                            "amount": amt,
+                            "transaction_id": txn_ref,
+                            "status": "SUCCESS"
+                        }
+                    }
+                )
+        except Exception as ev_err:
+            print(f"Failed to publish payment events: {ev_err}")
+
         return {"status": "success", "message": "Payment processed successfully", "payment": updated_payment}
     except HTTPException:
         raise

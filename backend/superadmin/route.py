@@ -3,6 +3,7 @@ from typing import List
 from .schemas import SuperadminRequestsResponse, SuperadminJobResponse, ActionResponse, RejectRequestPayload, DeclineReasonsResponse
 from utils.supabase_client import supabase
 from utils.jwt_auth import get_current_user
+from utils.notifications.event_bus import EventBus
 import datetime
 
 router = APIRouter()
@@ -219,6 +220,62 @@ async def approve_request(request_id: str, admin_info: dict = Depends(verify_sup
         
         if not res.data:
             raise HTTPException(status_code=404, detail="Request not found")
+
+        # Trigger Events:
+        # 1. Store Manager Flow 2: SM_JOB_APPROVED
+        # 2. Worker Flow 1: JOB_PUBLISHED
+        try:
+            req_details = supabase.table("manpower_requests").select(
+                "request_id, shift_date, start_time, hours_duration, store_id, jobs(job_name, base_compensation), stores(store_name, store_id, tenant_id)"
+            ).eq("request_id", request_id).execute()
+            if req_details.data:
+                rd = req_details.data[0]
+                j_title = (rd.get("jobs") or {}).get("job_name", "Gig Shift")
+                s_name = (rd.get("stores") or {}).get("store_name", "Store")
+                s_id = rd.get("store_id")
+                comp = (rd.get("jobs") or {}).get("base_compensation", 150)
+                dur = rd.get("hours_duration", 8)
+                payout = comp * dur if comp else 1200
+
+                # Notify Store Manager(s) for this store
+                if s_id:
+                    mgr_res = supabase.table("user_store_assignment").select("user_id").eq("store_id", s_id).execute()
+                    for mgr in (mgr_res.data or []):
+                        sm_uid = str(mgr.get("user_id"))
+                        EventBus.publish_event(
+                            event_name="SM_JOB_APPROVED",
+                            user_id=sm_uid,
+                            payload={
+                                "job": {
+                                    "id": request_id,
+                                    "title": j_title,
+                                    "store_name": s_name,
+                                    "date": str(rd.get("shift_date", "")),
+                                    "start_time": str(rd.get("start_time", ""))
+                                }
+                            }
+                        )
+
+                # Broadcast JOB_PUBLISHED to active workers
+                workers_res = supabase.table("users").select("user_id").limit(50).execute()
+                for w in (workers_res.data or []):
+                    w_uid = str(w.get("user_id"))
+                    EventBus.publish_event(
+                        event_name="JOB_PUBLISHED",
+                        user_id=w_uid,
+                        payload={
+                            "job": {
+                                "id": request_id,
+                                "title": j_title,
+                                "role": j_title,
+                                "store_name": s_name,
+                                "total_payout": payout,
+                                "date": str(rd.get("shift_date", ""))
+                            }
+                        }
+                    )
+        except Exception as ev_err:
+            print(f"Failed to publish SM_JOB_APPROVED / JOB_PUBLISHED: {ev_err}")
             
         return ActionResponse(status="success", message="Job approved and published live.")
     except Exception as e:

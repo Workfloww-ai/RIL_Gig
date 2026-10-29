@@ -187,6 +187,11 @@ export default function SuperadminLayout() {
           <Text style={{ fontSize: 11, marginTop: 4, fontWeight: '600', color: pathname === '/superadmin/stores' ? '#D32F2F' : '#9CA3AF' }}>Stores</Text>
         </TouchableOpacity>
 
+        <TouchableOpacity onPress={() => router.push('/superadmin/workflows' as any)} style={{ alignItems: 'center', flex: 1 }} activeOpacity={0.7}>
+          <Feather name="bell" size={22} color={pathname === '/superadmin/workflows' ? '#D32F2F' : '#9CA3AF'} />
+          <Text style={{ fontSize: 11, marginTop: 4, fontWeight: '600', color: pathname === '/superadmin/workflows' ? '#D32F2F' : '#9CA3AF' }}>Workflows</Text>
+        </TouchableOpacity>
+
         {role !== 'admin' && (
           <TouchableOpacity onPress={() => router.push('/superadmin/deletions')} style={{ alignItems: 'center', flex: 1 }} activeOpacity={0.7}>
             <Feather name="trash-2" size={22} color={pathname === '/superadmin/deletions' ? '#D32F2F' : '#9CA3AF'} />

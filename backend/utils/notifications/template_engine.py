@@ -23,6 +23,27 @@ KEY_ALIASES: Dict[str, str] = {
     "rank": "gamification.leaderboard_rank",
     "learning_style": "vark.primary_style",
     "recommended_content": "recommendations.title",
+    "job_title": "job.title",
+    "role": "job.role",
+    "store_name": "job.store_name",
+    "store_location": "job.store_location",
+    "shift_date": "job.date",
+    "start_time": "job.start_time",
+    "end_time": "job.end_time",
+    "hourly_rate": "job.hourly_rate",
+    "total_payout": "job.total_payout",
+    "worker_name": "worker.name",
+    "worker_phone": "worker.phone",
+    "worker_rating": "worker.rating",
+    "certificate_title": "certificate.title",
+    "category_name": "certificate.category",
+    "certificate_url": "certificate.url",
+    "rating": "feedback.rating",
+    "comments": "feedback.comments",
+    "amount": "payment.amount",
+    "transaction_id": "payment.transaction_id",
+    "announcement_title": "announcement.title",
+    "announcement_message": "announcement.message",
 }
 
 # Reverse mapping: namespaced canonical keys to flat keys
@@ -60,16 +81,53 @@ def apply_filter(value: Any, filter_name: str, filter_arg: str = "") -> str:
 def resolve_context_value(key: str, context: Dict[str, Any]) -> Any:
     """
     Resolves a variable value from context, trying:
-    1. Direct match
-    2. KEY_ALIASES match
-    3. REVERSE_ALIASES match
+    1. Direct match (flat key or dotted key directly in dictionary)
+    2. Nested traversal (e.g. "job.title" -> context["job"]["title"])
+    3. KEY_ALIASES match (including nested traversal)
+    4. REVERSE_ALIASES match
     """
+    if not context or not isinstance(context, dict):
+        return None
+
     if key in context:
         return context[key]
-    if key in KEY_ALIASES and KEY_ALIASES[key] in context:
-        return context[KEY_ALIASES[key]]
-    if key in REVERSE_ALIASES and REVERSE_ALIASES[key] in context:
-        return context[REVERSE_ALIASES[key]]
+
+    # Nested traversal for dotted keys
+    if "." in key:
+        curr = context
+        parts = key.split(".")
+        found = True
+        for p in parts:
+            if isinstance(curr, dict) and p in curr:
+                curr = curr[p]
+            else:
+                found = False
+                break
+        if found:
+            return curr
+
+    if key in KEY_ALIASES:
+        canonical = KEY_ALIASES[key]
+        if canonical in context:
+            return context[canonical]
+        if "." in canonical:
+            curr = context
+            parts = canonical.split(".")
+            found = True
+            for p in parts:
+                if isinstance(curr, dict) and p in curr:
+                    curr = curr[p]
+                else:
+                    found = False
+                    break
+            if found:
+                return curr
+
+    if key in REVERSE_ALIASES:
+        flat = REVERSE_ALIASES[key]
+        if flat in context:
+            return context[flat]
+
     return None
 
 class TemplateEngine:

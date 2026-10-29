@@ -469,6 +469,52 @@ async def scan_workflow_schedules(ctx: Optional[Dict[str, Any]] = None):
     finally:
         conn.close()
 
+    # Scan shifts nearing completion for Store Manager (SM_JOB_NEARING_COMPLETION)
+    try:
+        from utils.supabase_client import supabase
+        from datetime import datetime, timedelta
+        from utils.notifications.event_bus import EventBus
+        now_dt = datetime.now()
+        shifts = supabase.table("worker_job_assignments").select(
+            "job_assignment_id, worker_id, store_id, manpower_requests(request_id, shift_date, start_time, hours_duration, jobs(job_name), stores(store_name))"
+        ).eq("assignment_status", "started").execute()
+
+        for s in (shifts.data or []):
+            req = s.get("manpower_requests")
+            if not req:
+                continue
+            s_date = req.get("shift_date")
+            s_time = req.get("start_time")
+            hours = req.get("hours_duration", 8)
+            if not (s_date and s_time):
+                continue
+            try:
+                s_time_clean = s_time if len(s_time.split(':')) == 3 else f"{s_time}:00"
+                start_dt = datetime.strptime(f"{s_date} {s_time_clean}", "%Y-%m-%d %H:%M:%S")
+                end_dt = start_dt + timedelta(hours=hours)
+                mins_left = (end_dt - now_dt).total_seconds() / 60.0
+                if 0 <= mins_left <= 35:
+                    store_id = s.get("store_id")
+                    if store_id:
+                        mgr_res = supabase.table("user_store_assignment").select("user_id").eq("store_id", store_id).execute()
+                        for mgr in (mgr_res.data or []):
+                            sm_uid = str(mgr.get("user_id"))
+                            EventBus.publish_event(
+                                event_name="SM_JOB_NEARING_COMPLETION",
+                                user_id=sm_uid,
+                                payload={
+                                    "job": {
+                                        "id": str(req.get("request_id")),
+                                        "title": (req.get("jobs") or {}).get("job_name", "Gig Shift"),
+                                        "end_time": end_dt.strftime("%I:%M %p")
+                                    }
+                                }
+                            )
+            except Exception:
+                pass
+    except Exception as e:
+        logger.error(f"Error in scan_shifts_nearing_completion: {e}")
+
 # ARQ Worker Settings
 class WorkerSettings:
     functions = [execute_job]

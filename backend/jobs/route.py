@@ -1,11 +1,15 @@
 from fastapi import APIRouter, HTTPException, Depends, status
 from typing import Dict, Any
+import logging
 from .schemas import JobRequestCreate, JobRequestResponse, JobResponse, JobRoleResponse, AvailableJobsResponse, AcceptJobResponse, MyAcceptedJobsResponse, AcceptedJobResponse, CompleteJobRequest, ExtendJobRequest, RespondExtensionRequest
 from db.jobs_db import create_job_request, get_all_jobs
 from db.finance_db import create_payment_record
 from utils.jwt_auth import get_current_user
 from utils.supabase_client import supabase
+from utils.notifications.event_bus import EventBus
 import datetime as _dt_module
+
+logger = logging.getLogger("JobsRoute")
 
 def get_ist_now():
     return _dt_module.datetime.now(_dt_module.timezone(_dt_module.timedelta(hours=5, minutes=30)))
@@ -38,6 +42,29 @@ async def raise_job_request(
     # Call the database function
     created_request = create_job_request(user_id=user_id, request_data=request_data)
     
+    # Trigger Event: Store Manager Flow 1 (SM_JOB_REQUEST_SUBMITTED)
+    try:
+        req_id = str(created_request.get("request_id") or "")
+        job_info = created_request.get("jobs") or {}
+        store_info = created_request.get("stores") or {}
+        EventBus.publish_event(
+            event_name="SM_JOB_REQUEST_SUBMITTED",
+            user_id=user_id,
+            payload={
+                "job": {
+                    "id": req_id,
+                    "title": job_info.get("job_name", "Staff Request"),
+                    "role": job_info.get("job_name", "Associate"),
+                    "store_name": store_info.get("store_name", "Your Store"),
+                    "date": str(created_request.get("shift_date", "")),
+                    "start_time": str(created_request.get("start_time", "")),
+                    "hourly_rate": job_info.get("base_compensation", 150),
+                }
+            }
+        )
+    except Exception as ev_err:
+        logger.warning(f"Failed to publish SM_JOB_REQUEST_SUBMITTED: {ev_err}")
+
     return created_request
 
 @router.get("/available", response_model=AvailableJobsResponse)
@@ -169,7 +196,67 @@ async def accept_job(request_id: str, user_id: str = Depends(get_current_user)):
         if not result.get("success"):
             status_code = result.get("status_code", 400)
             raise HTTPException(status_code=status_code, detail=result.get("message", "Failed to accept job"))
+
+        # Trigger Events:
+        # Worker Flow 3: JOB_ACCEPTED
+        # Store Manager Flow 3: SM_WORKER_ACCEPTED_JOB
+        try:
+            job_details = supabase.table("manpower_requests").select(
+                "request_id, shift_date, start_time, hours_duration, store_id, jobs(job_name, base_compensation), stores(store_name, store_id)"
+            ).eq("request_id", request_id).execute()
             
+            worker_res = supabase.table("users").select("first_name, last_name, mobile_number, ratings").eq("user_id", user_id).execute()
+            w_data = worker_res.data[0] if worker_res.data else {}
+            w_name = f"{w_data.get('first_name', '')} {w_data.get('last_name', '')}".strip() or "Worker"
+            w_phone = w_data.get("mobile_number") or ""
+            w_rating = float(w_data.get("ratings") or 5.0)
+
+            j_data = job_details.data[0] if job_details.data else {}
+            j_title = (j_data.get("jobs") or {}).get("job_name", "Gig Shift")
+            s_name = (j_data.get("stores") or {}).get("store_name", "Store")
+            s_id = j_data.get("store_id")
+
+            # 1. Publish JOB_ACCEPTED to worker
+            EventBus.publish_event(
+                event_name="JOB_ACCEPTED",
+                user_id=user_id,
+                payload={
+                    "job": {
+                        "id": request_id,
+                        "title": j_title,
+                        "store_name": s_name,
+                        "date": str(j_data.get("shift_date", "")),
+                        "start_time": str(j_data.get("start_time", ""))
+                    }
+                }
+            )
+
+            # 2. Find store manager for this store and publish SM_WORKER_ACCEPTED_JOB
+            if s_id:
+                mgr_res = supabase.table("user_store_assignment").select("user_id").eq("store_id", s_id).execute()
+                for mgr in (mgr_res.data or []):
+                    sm_uid = str(mgr.get("user_id"))
+                    EventBus.publish_event(
+                        event_name="SM_WORKER_ACCEPTED_JOB",
+                        user_id=sm_uid,
+                        payload={
+                            "job": {
+                                "id": request_id,
+                                "title": j_title,
+                                "store_name": s_name,
+                                "date": str(j_data.get("shift_date", "")),
+                                "start_time": str(j_data.get("start_time", ""))
+                            },
+                            "worker": {
+                                "name": w_name,
+                                "phone": w_phone,
+                                "rating": w_rating
+                            }
+                        }
+                    )
+        except Exception as ev_err:
+            logger.warning(f"Failed to publish JOB_ACCEPTED / SM_WORKER_ACCEPTED_JOB: {ev_err}")
+
         return AcceptJobResponse(status="success", message="Job accepted successfully")
     except HTTPException:
         raise
@@ -692,6 +779,36 @@ async def verify_start_otp(assignment_id: str, payload: VerifyOtpRequest, user_i
         except Exception as redis_err:
             logger.warning(f"[VerifyOtp] Error clearing tracking in Redis: {redis_err}")
         
+        # Trigger Store Manager Flow 4: SM_JOB_STARTED
+        try:
+            worker_res = supabase.table("users").select("first_name, last_name, mobile_number").eq("user_id", payload.worker_id).execute()
+            w_data = worker_res.data[0] if worker_res.data else {}
+            w_name = f"{w_data.get('first_name', '')} {w_data.get('last_name', '')}".strip() or "Worker"
+
+            req_res = supabase.table("manpower_requests").select("shift_date, start_time, jobs(job_name), stores(store_name)").eq("request_id", request_id).execute()
+            r_data = req_res.data[0] if req_res.data else {}
+            j_title = (r_data.get("jobs") or {}).get("job_name", "Gig Shift")
+            s_name = (r_data.get("stores") or {}).get("store_name", "Store")
+
+            EventBus.publish_event(
+                event_name="SM_JOB_STARTED",
+                user_id=user_id,
+                payload={
+                    "job": {
+                        "id": request_id,
+                        "title": j_title,
+                        "store_name": s_name,
+                        "start_time": str(r_data.get("start_time", ""))
+                    },
+                    "worker": {
+                        "name": w_name,
+                        "phone": w_data.get("mobile_number", "")
+                    }
+                }
+            )
+        except Exception as ev_err:
+            logger.warning(f"Failed to publish SM_JOB_STARTED: {ev_err}")
+
         return {"status": "success", "message": "Job started successfully"}
     except HTTPException:
         raise
@@ -792,6 +909,74 @@ async def manager_complete_job(
                     amount=amount,
                     upi_id=upi_id
                 )
+
+        # Trigger Events:
+        # 1. Worker Flow 4: JOB_COMPLETED
+        # 2. Worker Flow 6: FEEDBACK_SUBMITTED
+        # 3. Store Manager Flow 6: SM_JOB_COMPLETED
+        try:
+            req_info = supabase.table("manpower_requests").select("shift_date, jobs(job_name), stores(store_name)").eq("request_id", request_id).execute()
+            r_data = req_info.data[0] if req_info.data else {}
+            j_title = (r_data.get("jobs") or {}).get("job_name", "Gig Shift")
+            s_name = (r_data.get("stores") or {}).get("store_name", "Store")
+
+            worker_res = supabase.table("users").select("first_name, last_name").eq("user_id", worker_id).execute()
+            w_data = worker_res.data[0] if worker_res.data else {}
+            w_name = f"{w_data.get('first_name', '')} {w_data.get('last_name', '')}".strip() or "Worker"
+
+            mgr_res = supabase.table("users").select("first_name, last_name").eq("user_id", user_id).execute()
+            m_data = mgr_res.data[0] if mgr_res.data else {}
+            m_name = f"{m_data.get('first_name', '')} {m_data.get('last_name', '')}".strip() or "Store Manager"
+
+            # 1. Worker receives shift completed notification
+            EventBus.publish_event(
+                event_name="JOB_COMPLETED",
+                user_id=worker_id,
+                payload={
+                    "job": {
+                        "id": request_id,
+                        "title": j_title,
+                        "store_name": s_name
+                    }
+                }
+            )
+
+            # 2. Worker receives feedback notification
+            EventBus.publish_event(
+                event_name="FEEDBACK_SUBMITTED",
+                user_id=worker_id,
+                payload={
+                    "job": {
+                        "id": request_id,
+                        "title": j_title,
+                        "store_name": s_name
+                    },
+                    "feedback": {
+                        "rating": payload.rating_score,
+                        "comments": payload.rating_feedback or "Great work!",
+                        "store_name": s_name,
+                        "manager_name": m_name
+                    }
+                }
+            )
+
+            # 3. Store Manager receives completion confirmation
+            EventBus.publish_event(
+                event_name="SM_JOB_COMPLETED",
+                user_id=user_id,
+                payload={
+                    "job": {
+                        "id": request_id,
+                        "title": j_title,
+                        "store_name": s_name
+                    },
+                    "worker": {
+                        "name": w_name
+                    }
+                }
+            )
+        except Exception as ev_err:
+            logger.warning(f"Failed to publish completion events: {ev_err}")
         
         return {"status": "success", "message": "Shift completed and rating saved successfully"}
     except HTTPException:
