@@ -22,7 +22,7 @@ export default function RootLayout() {
     const seg = segments[0] as string | undefined;
     const inAuthGroup = !seg || seg === 'index' || seg === 'otp' || seg === 'signup';
 
-    if (token && inAuthGroup) {
+    if (token && role && inAuthGroup) {
       // Redirect authenticated users away from login screens
       if (role === 'superadmin') {
         router.replace('/superadmin');
@@ -50,7 +50,7 @@ export default function RootLayout() {
 
   const seg = segments[0] as string | undefined;
   const inAuthGroup = !seg || seg === 'index' || seg === 'otp' || seg === 'signup';
-  const isRedirecting = !_hasHydrated || (!!token && inAuthGroup);
+  const isRedirecting = !_hasHydrated || (!!token && !!role && inAuthGroup);
 
   return (
     <SafeAreaProvider>

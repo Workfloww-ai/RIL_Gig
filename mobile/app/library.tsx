@@ -961,6 +961,14 @@ export default function LibraryScreen() {
     return layoutMeasurement.height + contentOffset.y >= contentSize.height - paddingToBottom;
   };
 
+  if (loading && !userProfile) {
+    return (
+      <SafeAreaView style={{ flex: 1, backgroundColor: '#ffffff', alignItems: 'center', justifyContent: 'center' }}>
+        <ActivityIndicator size="large" color="#0B5B31" />
+      </SafeAreaView>
+    );
+  }
+
   return (
     <Watermark>
       <SafeAreaView style={{ flex: 1 }} className="flex-1 bg-transparent" edges={['top', 'left', 'right']}>
