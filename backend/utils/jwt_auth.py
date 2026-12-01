@@ -18,7 +18,7 @@ ACCESS_TOKEN_EXPIRE_MINUTES = int(os.environ.get("JWT_EXPIRE_MINUTES", "30"))
 # Refresh token: long-lived so users stay logged in indefinitely.
 # D Override via JWT_REFRESH_EXPIRE_DAYS env var.
 # User is only logged out if they explicitly logout from the app.
-REFRESH_TOKEN_EXPIRE_DAYS = int(os.environ.get("JWT_REFRESH_EXPIRE_DAYS"))
+REFRESH_TOKEN_EXPIRE_DAYS = int(os.environ.get("JWT_REFRESH_EXPIRE_DAYS", "7"))
 
 security = HTTPBearer()
 
