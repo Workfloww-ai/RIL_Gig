@@ -90,8 +90,13 @@ export const useAuthStore = create<AuthState>()(
         role: state.role,
         selectedOrganizationId: state.selectedOrganizationId,
       }),
-      onRehydrateStorage: () => (state) => {
-        // Mark store as hydrated once SecureStore finishes loading
+      onRehydrateStorage: () => (state, error) => {
+        // Mark store as hydrated once SecureStore finishes loading (even on error, so user isn't trapped on splash)
+        if (error) {
+          console.warn('[AuthStore] Rehydration failed:', error);
+          useAuthStore.getState().setHasHydrated(true);
+          return;
+        }
         state?.setHasHydrated(true);
       },
     }
