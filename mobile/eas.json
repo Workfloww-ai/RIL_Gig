@@ -9,7 +9,7 @@
         "buildType": "apk"
       },
       "env": {
-        "EXPO_PUBLIC_API_URL": "https://sahyogi-backend-dev-540529464663.asia-south2.run.app"
+        "EXPO_PUBLIC_API_URL": "https://sahyogi-backend-dev-215943352402.asia-south1.run.app"
       }
     },
     "development": {
@@ -22,7 +22,7 @@
         "buildType": "app-bundle"
       },
       "env": {
-        "EXPO_PUBLIC_API_URL": "https://sahyogi-backend-dev-540529464663.asia-south2.run.app"
+        "EXPO_PUBLIC_API_URL": "https://sahyogi-backend-dev-215943352402.asia-south1.run.app"
       }
     }
   },

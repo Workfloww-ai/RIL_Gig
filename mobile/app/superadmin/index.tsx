@@ -55,9 +55,11 @@ export default function SuperadminDashboard() {
   };
 
   const fetchRequests = async (loadMore = false) => {
+    const normalizedRole = (role || '').toLowerCase().replace(/[\s_-]+/g, '');
+    if (normalizedRole !== 'superadmin' && normalizedRole !== 'admin') return;
     if (loadMore && (!hasMore || loadingMore)) return;
     try {
-      if (role === 'superadmin' && !selectedOrganizationId) {
+      if (normalizedRole === 'superadmin' && !selectedOrganizationId) {
         setRequestsList([]);
         setCounts({ pending: 0, approved: 0, declined: 0 });
         setHasMore(false);
