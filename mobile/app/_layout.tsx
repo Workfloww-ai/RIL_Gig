@@ -52,16 +52,6 @@ export default function RootLayout() {
   const inAuthGroup = !seg || seg === 'index' || seg === 'otp' || seg === 'signup';
   const isRedirecting = !_hasHydrated || (!!token && inAuthGroup);
 
-  if (isRedirecting) {
-    return (
-      <SafeAreaProvider>
-        <View style={{ flex: 1, backgroundColor: '#ffffff', alignItems: 'center', justifyContent: 'center' }}>
-          <ActivityIndicator size="large" color="#0B5B31" />
-        </View>
-      </SafeAreaProvider>
-    );
-  }
-
   return (
     <SafeAreaProvider>
       <View style={{ flex: 1 }}>
@@ -75,6 +65,11 @@ export default function RootLayout() {
           <Stack.Screen name="library" />
           <Stack.Screen name="preferences" />
         </Stack>
+        {isRedirecting && (
+          <View style={{ position: 'absolute', top: 0, left: 0, right: 0, bottom: 0, backgroundColor: '#ffffff', alignItems: 'center', justifyContent: 'center', zIndex: 999 }}>
+            <ActivityIndicator size="large" color="#0B5B31" />
+          </View>
+        )}
       </View>
     </SafeAreaProvider>
   );
