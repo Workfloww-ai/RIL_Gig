@@ -20,7 +20,7 @@ export default function RootLayout() {
 
     // We consider these paths as part of the "auth" flow
     const seg = segments[0] as string | undefined;
-    const inAuthGroup = seg === 'index' || seg === 'otp' || seg === 'signup';
+    const inAuthGroup = !seg || seg === 'index' || seg === 'otp' || seg === 'signup';
 
     if (token && inAuthGroup) {
       // Redirect authenticated users away from login screens

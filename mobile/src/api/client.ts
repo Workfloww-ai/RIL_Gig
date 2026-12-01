@@ -4,20 +4,13 @@ import * as SecureStore from 'expo-secure-store';
 import Constants from 'expo-constants';
 import { NativeModules } from 'react-native';
 
-const CURRENT_MAC_IP = '10.5.62.248';
-
 const getBaseApiUrl = () => {
   let envUrl = process.env.EXPO_PUBLIC_API_URL;
   if (envUrl?.endsWith('/api')) {
     envUrl = envUrl.replace(/\/api$/, '');
   }
 
-  // In development, prioritize the real Mac IP so requests don't hit outdated/cached IPs
-  if (__DEV__) {
-    return `http://${CURRENT_MAC_IP}:8000`;
-  }
-
-  return envUrl || `http://${CURRENT_MAC_IP}:8000`;
+  return envUrl || 'http://localhost:8000';
 };
 
 export const API_URL = getBaseApiUrl();
@@ -193,15 +186,6 @@ apiClient.interceptors.response.use(
     }
     
     if (!error.response && (error.code === 'ECONNABORTED' || error.message === 'Network Error' || error.message.includes('Network'))) {
-      if (originalRequest && !originalRequest._fallbackTried) {
-        originalRequest._fallbackTried = true;
-        const currentBase = originalRequest.baseURL || API_URL || '';
-        const fallbackBase = currentBase.includes('localhost') ? `http://${CURRENT_MAC_IP}:8000` : 'http://localhost:8000';
-        console.log(`[Network Interceptor] Retrying with fallback: ${fallbackBase}${originalRequest.url}`);
-        originalRequest.baseURL = fallbackBase;
-        return apiClient(originalRequest);
-      }
-
       console.error(`[Network Error] Failed URL: ${error.config?.baseURL || ''}${error.config?.url} | Reason: ${error.message} (${error.code || 'NO_CODE'})`);
       error.response = {
         data: {
