@@ -1,7 +1,7 @@
 import { Stack, useRouter, useSegments } from 'expo-router';
 import "../global.css"; // Note: For NativeWind v4
 import OfflineBanner from '../src/components/OfflineBanner';
-import { View } from 'react-native';
+import { View, ActivityIndicator } from 'react-native';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import '../src/services/LocationTrackingService'; // Initialize global TaskManager
 import { useAuthStore } from '../src/store/authStore';
@@ -47,6 +47,20 @@ export default function RootLayout() {
       router.replace('/');
     }
   }, [_hasHydrated, token, role, segments]);
+
+  const seg = segments[0] as string | undefined;
+  const inAuthGroup = !seg || seg === 'index' || seg === 'otp' || seg === 'signup';
+  const isRedirecting = !_hasHydrated || (!!token && inAuthGroup);
+
+  if (isRedirecting) {
+    return (
+      <SafeAreaProvider>
+        <View style={{ flex: 1, backgroundColor: '#ffffff', alignItems: 'center', justifyContent: 'center' }}>
+          <ActivityIndicator size="large" color="#0B5B31" />
+        </View>
+      </SafeAreaProvider>
+    );
+  }
 
   return (
     <SafeAreaProvider>
