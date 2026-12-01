@@ -619,7 +619,7 @@ async def get_manager_requests(limit: int = 20, offset: int = 0, time_filter: st
                 "workers_filled": len([w for w in accepted_workers if w["status"] in ["accepted", "completed"]]),
                 "shift_date": r.get("shift_date", ""),
                 "start_time": r.get("start_time", ""),
-                "hours_duration": float(r.get("hours_duration", 0)),
+                "hours_duration": float(r.get("hours_duration") or 0),
                 "request_status": r.get("request_status", ""),
                 "approval_status": r.get("approval_status", ""),
                 "decline_reason": r.get("decline_reason"),

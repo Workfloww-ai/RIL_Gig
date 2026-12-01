@@ -24,9 +24,10 @@ export default function RootLayout() {
 
     if (token && role && inAuthGroup) {
       // Redirect authenticated users away from login screens
-      if (role === 'superadmin') {
+      const normalizedRole = (role || '').toLowerCase().replace(/[\s_-]+/g, '');
+      if (normalizedRole === 'superadmin' || normalizedRole === 'admin') {
         router.replace('/superadmin');
-      } else if (role === 'store_manager') {
+      } else if (normalizedRole === 'storemanager' || normalizedRole === 'supervisor') {
         router.replace('/store_manager');
       } else {
         // Default to gig worker flow: check if they have chosen preferences

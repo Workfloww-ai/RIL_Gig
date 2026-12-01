@@ -105,9 +105,10 @@ export default function OTPScreen() {
           }
         } catch {}
 
-        if (role === 'superadmin' || role === 'admin') {
+        const normalizedRole = (role || '').toLowerCase().replace(/[\s_-]+/g, '');
+        if (normalizedRole === 'superadmin' || normalizedRole === 'admin') {
           router.replace('/superadmin');
-        } else if (role === 'store_manager' || role === 'supervisor') {
+        } else if (normalizedRole === 'storemanager' || normalizedRole === 'supervisor') {
           router.replace('/store_manager');
         } else {
           // Gig worker flow: if preferences already set, go straight to library
