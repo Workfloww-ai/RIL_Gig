@@ -97,12 +97,33 @@ export default function OTPScreen() {
         }
         setRole(role);
 
-        if (role === 'superadmin' || role === 'admin') {
+        let parsedFirstName = '';
+        try {
+          if (userDetails) {
+            const parsed = JSON.parse(userDetails);
+            parsedFirstName = parsed.first_name || '';
+          }
+        } catch {}
+
+        const normalizedRole = (role || '').toLowerCase().replace(/[\s_-]+/g, '');
+        if (normalizedRole === 'superadmin' || normalizedRole === 'admin') {
           router.replace('/superadmin');
-        } else if (role === 'store_manager' || role === 'supervisor') {
+        } else if (normalizedRole === 'storemanager' || normalizedRole === 'supervisor') {
           router.replace('/store_manager');
         } else {
-          router.replace('/library');
+          // Gig worker flow: if preferences already set, go straight to library
+          try {
+            const prefRes = await apiClient.get('/preferences/my');
+            if (prefRes.data?.selected_category_ids && prefRes.data.selected_category_ids.length > 0) {
+              router.replace('/library');
+              return;
+            }
+          } catch {}
+
+          router.replace({
+            pathname: '/preferences',
+            params: { onboarding: 'true', name: parsedFirstName }
+          });
         }
       }
     } catch (err: any) {
@@ -114,13 +135,16 @@ export default function OTPScreen() {
           JSON.stringify(err.response.data, null, 2)
         );
 
-        const detail = err.response.data?.detail;
+        const errorMsg =
+          err.response.data?.detail ||
+          err.response.data?.message ||
+          (Array.isArray(err.response.data?.details) ? err.response.data.details[0]?.msg : null);
 
-        if (typeof detail === "string") {
-          setError(detail);
-        } else if (Array.isArray(detail)) {
+        if (typeof errorMsg === "string") {
+          setError(errorMsg);
+        } else if (Array.isArray(errorMsg)) {
           // FastAPI 422 Validation Error
-          setError(detail[0]?.msg || "Validation Error");
+          setError(errorMsg[0]?.msg || "Validation Error");
         } else {
           setError("Server returned an error");
         }

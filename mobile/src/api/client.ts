@@ -1,17 +1,23 @@
 import axios from 'axios';
 import { useAuthStore } from '../store/authStore';
 import * as SecureStore from 'expo-secure-store';
+import Constants from 'expo-constants';
+import { NativeModules } from 'react-native';
 
-// Update this to your machine's local IP (e.g., 192.168.1.5) if testing on a physical device.
-// 10.0.2.2 works for Android Emulator. localhost works for iOS Simulator.
-// Using the new localtunnel address
-// If the env variable already has /api, strip it so the interceptor can handle it
-export const API_URL = process.env.EXPO_PUBLIC_API_URL?.endsWith('/api') 
-  ? process.env.EXPO_PUBLIC_API_URL.replace(/\/api$/, '') 
-  : process.env.EXPO_PUBLIC_API_URL;
+const getBaseApiUrl = () => {
+  let envUrl = process.env.EXPO_PUBLIC_API_URL;
+  if (envUrl?.endsWith('/api')) {
+    envUrl = envUrl.replace(/\/api$/, '');
+  }
+
+  return envUrl || 'http://localhost:8000';
+};
+
+export const API_URL = getBaseApiUrl();
 
 export const apiClient = axios.create({
   baseURL: API_URL,
+  timeout: 10000, // 10s timeout so requests never hang indefinitely
   headers: {
     'Bypass-Tunnel-Reminder': 'true' // Required to bypass localtunnel interstitial page
   }
@@ -29,9 +35,13 @@ apiClient.interceptors.request.use(
       }
     }
 
+    console.log(`[Network] ${config.method?.toUpperCase()} ${config.baseURL || ''}${config.url}`);
+
     let token = useAuthStore.getState().token;
 
-    // Headless background tasks (like background location) might run before Zustand is hydrated from storage
+    // Zustand might not be hydrated yet from SecureStore on a cold start
+    // (e.g. background location tasks fire before hydration completes).
+    // Fall back to reading SecureStore directly in that case.
     if (!token) {
       try {
         const raw = await SecureStore.getItemAsync('auth-storage');
@@ -111,6 +121,8 @@ apiClient.interceptors.response.use(
         let { refreshToken } = useAuthStore.getState();
         const { setToken, logout } = useAuthStore.getState();
 
+        // Same SecureStore fallback for the refresh token — handles the case
+        // where Zustand hasn't finished hydrating before the first request fires.
         if (!refreshToken) {
           try {
             const raw = await SecureStore.getItemAsync('auth-storage');
@@ -174,7 +186,7 @@ apiClient.interceptors.response.use(
     }
     
     if (!error.response && (error.code === 'ECONNABORTED' || error.message === 'Network Error' || error.message.includes('Network'))) {
-      // Modify the error so frontend components can easily extract the detail string
+      console.error(`[Network Error] Failed URL: ${error.config?.baseURL || ''}${error.config?.url} | Reason: ${error.message} (${error.code || 'NO_CODE'})`);
       error.response = {
         data: {
           detail: 'Poor network connection. Please check your signal and try again.',
