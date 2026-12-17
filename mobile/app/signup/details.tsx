@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
-import { View, Text, TouchableOpacity, Modal, FlatList, Platform } from 'react-native';
+import { View, Text, TouchableOpacity, Modal, FlatList, Platform, Alert } from 'react-native';
+import { Feather } from '@expo/vector-icons';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useRouter, useLocalSearchParams } from 'expo-router';
 import { useForm, Controller } from 'react-hook-form';
@@ -48,7 +49,7 @@ export default function SignupDetailsScreen() {
   const [showDatePicker, setShowDatePicker] = useState(false);
   const [date, setDate] = useState(new Date(2000, 0, 1)); // Default to Jan 1 2000
 
-  const { control, handleSubmit, setValue, watch, setError, clearErrors, formState: { errors } } = useForm<SignupFormData>({
+  const { control, handleSubmit, setValue, watch, setError, clearErrors, reset, formState: { errors } } = useForm<SignupFormData>({
     resolver: zodResolver(signupSchema),
   });
 
@@ -137,6 +138,38 @@ export default function SignupDetailsScreen() {
           <View style={{ width: 4, height: 6, backgroundColor: 'transparent' }} />
           <View style={{ width: 0, height: 0, borderBottomWidth: 6, borderBottomColor: '#D32F2F', borderLeftWidth: 6, borderLeftColor: 'transparent', marginRight: -1 }} />
           <View style={{ flex: 1, backgroundColor: '#D32F2F' }} />
+      </View>
+      {/* Top Navigation: Back & Discard */}
+      <View className="flex-row items-center justify-between px-6 pt-3 pb-1">
+        <TouchableOpacity
+          onPress={() => router.back()}
+          className="flex-row items-center py-1.5 pr-3"
+        >
+          <Feather name="arrow-left" size={20} color="#3C3C3B" />
+          <Text className="text-slate font-semibold text-sm ml-1.5">Back</Text>
+        </TouchableOpacity>
+        <TouchableOpacity
+          onPress={() => {
+            Alert.alert(
+              'Discard Changes?',
+              'All information entered on this screen will be discarded and not saved.',
+              [
+                { text: 'Cancel', style: 'cancel' },
+                {
+                  text: 'Discard',
+                  style: 'destructive',
+                  onPress: () => {
+                    reset();
+                    router.back();
+                  },
+                },
+              ]
+            );
+          }}
+          className="py-1.5 pl-3"
+        >
+          <Text className="text-clay font-bold text-sm">Discard</Text>
+        </TouchableOpacity>
       </View>
       <KeyboardAwareScrollView 
         className="flex-1"

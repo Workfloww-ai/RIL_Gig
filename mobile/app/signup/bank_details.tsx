@@ -1,5 +1,6 @@
 import React from 'react';
-import { View, Text, KeyboardAvoidingView, Platform, ScrollView } from 'react-native';
+import { View, Text, KeyboardAvoidingView, Platform, ScrollView, TouchableOpacity, Alert } from 'react-native';
+import { Feather } from '@expo/vector-icons';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useRouter, useLocalSearchParams } from 'expo-router';
 import { useForm, Controller } from 'react-hook-form';
@@ -30,7 +31,7 @@ export default function BankDetailsScreen() {
   const router = useRouter();
   const { mobile, userDetails } = useLocalSearchParams() as { mobile: string; userDetails: string };
 
-  const { control, handleSubmit, formState: { errors } } = useForm<FormData>({
+  const { control, handleSubmit, reset, formState: { errors } } = useForm<FormData>({
     resolver: zodResolver(formSchema),
     defaultValues: {
       bank_account_number: '',
@@ -74,6 +75,39 @@ export default function BankDetailsScreen() {
         <View style={{ width: 4, height: 6, backgroundColor: 'transparent' }} />
         <View style={{ width: 0, height: 0, borderBottomWidth: 6, borderBottomColor: '#D32F2F', borderLeftWidth: 6, borderLeftColor: 'transparent', marginRight: -1 }} />
         <View style={{ flex: 1, backgroundColor: '#D32F2F' }} />
+      </View>
+
+      {/* Top Navigation: Back & Discard */}
+      <View className="flex-row items-center justify-between px-8 pt-3 pb-1">
+        <TouchableOpacity
+          onPress={() => router.back()}
+          className="flex-row items-center py-1.5 pr-3"
+        >
+          <Feather name="arrow-left" size={20} color="#3C3C3B" />
+          <Text className="text-slate font-semibold text-sm ml-1.5">Back</Text>
+        </TouchableOpacity>
+        <TouchableOpacity
+          onPress={() => {
+            Alert.alert(
+              'Discard Changes?',
+              'All information entered on this screen will be discarded and not saved.',
+              [
+                { text: 'Cancel', style: 'cancel' },
+                {
+                  text: 'Discard',
+                  style: 'destructive',
+                  onPress: () => {
+                    reset();
+                    router.back();
+                  },
+                },
+              ]
+            );
+          }}
+          className="py-1.5 pl-3"
+        >
+          <Text className="text-clay font-bold text-sm">Discard</Text>
+        </TouchableOpacity>
       </View>
 
       <KeyboardAvoidingView 

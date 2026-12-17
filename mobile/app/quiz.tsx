@@ -1,8 +1,7 @@
 import React, { useState, useEffect } from 'react';
-import { View, Text, SafeAreaView, Platform, StatusBar, TouchableOpacity, ActivityIndicator, Alert } from 'react-native';
+import { View, Text, SafeAreaView, TouchableOpacity, ActivityIndicator, Alert, ScrollView } from 'react-native';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { apiClient } from '../src/api/client';
-import { useAuthStore } from '../src/store/authStore';
 import StatusModal from '../src/components/StatusModal';
 
 interface Question {
@@ -17,13 +16,12 @@ export default function QuizScreen() {
 
   const [loading, setLoading] = useState(true);
   const [questions, setQuestions] = useState<Question[]>([]);
-  const [currentQIndex, setCurrentQIndex] = useState(0);
-  const [currentSelection, setCurrentSelection] = useState<string | null>(null);
+  const [selectedAnswers, setSelectedAnswers] = useState<Record<number, string>>({});
+  const [attempts, setAttempts] = useState<Record<number, number>>({});
+  const [incorrectMap, setIncorrectMap] = useState<Record<number, boolean>>({});
+  const [revealedMap, setRevealedMap] = useState<Record<number, boolean>>({});
   const [showStatusModal, setShowStatusModal] = useState(false);
   const [statusModalContent, setStatusModalContent] = useState({ title: '', message: '', type: 'success' });
-  const [isIncorrect, setIsIncorrect] = useState(false);
-  const [attempts, setAttempts] = useState(0);
-  const [showCorrectAnswer, setShowCorrectAnswer] = useState(false);
   const [submitting, setSubmitting] = useState(false);
 
   useEffect(() => {
@@ -76,46 +74,54 @@ export default function QuizScreen() {
     }
   };
 
-  const handleNext = () => {
-    if (!currentSelection && !showCorrectAnswer) return;
-    
-    if (showCorrectAnswer) {
-      moveToNextQuestion();
+  const handleOptionSelect = (qIndex: number, option: string) => {
+    if (revealedMap[qIndex]) return;
+    setSelectedAnswers(prev => ({ ...prev, [qIndex]: option }));
+    setIncorrectMap(prev => ({ ...prev, [qIndex]: false }));
+  };
+
+  const handleSubmitAll = () => {
+    const unanswered = questions.some((_, idx) => !selectedAnswers[idx] && !revealedMap[idx]);
+    if (unanswered) {
+      Alert.alert('Incomplete Quiz', 'Please answer all questions before submitting.');
       return;
     }
 
-    const isCorrect = currentSelection === questions[currentQIndex].answer;
-    
-    if (isCorrect) {
-      moveToNextQuestion();
-    } else {
-      const newAttempts = attempts + 1;
-      setAttempts(newAttempts);
-      if (newAttempts >= 2) {
-        setShowCorrectAnswer(true);
-        setIsIncorrect(false);
+    let hasPendingIncorrect = false;
+    let justRevealed = false;
+    const nextAttempts = { ...attempts };
+    const nextIncorrect = { ...incorrectMap };
+    const nextRevealed = { ...revealedMap };
+
+    questions.forEach((q, idx) => {
+      if (nextRevealed[idx]) return;
+      if (selectedAnswers[idx] !== q.answer) {
+        const count = (nextAttempts[idx] || 0) + 1;
+        nextAttempts[idx] = count;
+        if (count >= 2) {
+          nextRevealed[idx] = true;
+          nextIncorrect[idx] = false;
+          justRevealed = true;
+        } else {
+          nextIncorrect[idx] = true;
+          hasPendingIncorrect = true;
+        }
       } else {
-        setIsIncorrect(true);
+        nextIncorrect[idx] = false;
       }
-    }
-  };
+    });
 
-  const moveToNextQuestion = () => {
-    if (currentQIndex < questions.length - 1) {
-      setCurrentQIndex(prev => prev + 1);
-      setCurrentSelection(null);
-      setIsIncorrect(false);
-      setAttempts(0);
-      setShowCorrectAnswer(false);
-    } else {
+    setAttempts(nextAttempts);
+    setIncorrectMap(nextIncorrect);
+    setRevealedMap(nextRevealed);
+
+    if (!hasPendingIncorrect && !justRevealed) {
       submitScore(100);
+    } else if (hasPendingIncorrect) {
+      Alert.alert('Check Your Answers', 'Some answers are incorrect. Please review the highlighted questions and try again.');
+    } else if (justRevealed) {
+      Alert.alert('Review Answers', 'Max attempts reached on some questions. Please review the correct answers highlighted in green, then tap Finish Module.');
     }
-  };
-
-  const handleOptionSelect = (option: string) => {
-    if (showCorrectAnswer) return;
-    setCurrentSelection(option);
-    setIsIncorrect(false);
   };
 
   if (loading) {
@@ -128,7 +134,8 @@ export default function QuizScreen() {
 
   if (questions.length === 0) return null; // handled in useEffect
 
-  const question = questions[currentQIndex];
+  const answeredCount = questions.filter((_, idx) => Boolean(selectedAnswers[idx]) || revealedMap[idx]).length;
+  const allAnswered = answeredCount === questions.length;
 
   return (
     <SafeAreaView className="flex-1 bg-sand pt-8">
@@ -151,100 +158,113 @@ export default function QuizScreen() {
       </View>
 
       {/* Progress */}
-      <View className="px-6 py-6">
-        <Text className="text-moss font-bold mb-2">Question {currentQIndex + 1} of {questions.length}</Text>
+      <View className="px-6 py-4">
+        <Text className="text-moss font-bold mb-2">{answeredCount} of {questions.length} Answered</Text>
         <View className="h-2 bg-sage/20 rounded-full overflow-hidden">
           <View 
             className="h-full bg-[#D32F2F]" 
-            style={{ width: `${((currentQIndex + 1) / questions.length) * 100}%` }} 
+            style={{ width: `${(answeredCount / questions.length) * 100}%` }} 
           />
         </View>
       </View>
 
-      {/* Question Card */}
-      <View className="bg-white mx-6 p-6 rounded-3xl shadow-sm border border-gray-100 mb-6">
-        <Text className="text-xl font-bold text-charcoal mb-8 leading-tight">
-          {question.q}
-        </Text>
-
-        {question.options.map((option, idx) => {
-          const isSelected = currentSelection === option;
-          const isActualAnswer = option === question.answer;
-          
-          let borderClass = 'border-sage/20 bg-cream';
-          let textClass = 'text-slate';
-
-          if (showCorrectAnswer) {
-            if (isActualAnswer) {
-              borderClass = 'border-moss bg-green-50 border-2';
-              textClass = 'text-moss font-bold';
-            } else if (isSelected) {
-              borderClass = 'border-red-500 bg-red-50';
-              textClass = 'text-red-600';
-            }
-          } else if (isSelected) {
-            if (isIncorrect) {
-              borderClass = 'border-red-500 bg-red-50';
-              textClass = 'text-red-600 font-bold';
-            } else {
-              borderClass = 'border-moss/50 bg-blue-50';
-              textClass = 'text-moss font-bold';
-            }
-          }
+      {/* All Questions Scrollable */}
+      <ScrollView className="flex-1" contentContainerStyle={{ paddingBottom: 32 }} showsVerticalScrollIndicator={false}>
+        {questions.map((question, qIndex) => {
+          const selection = selectedAnswers[qIndex];
+          const isIncorrect = !!incorrectMap[qIndex];
+          const showCorrectAnswer = !!revealedMap[qIndex];
+          const qAttempts = attempts[qIndex] || 0;
 
           return (
-            <TouchableOpacity
-              key={idx}
-              onPress={() => handleOptionSelect(option)}
-              className={`p-4 rounded-xl mb-4 border ${borderClass}`}
-            >
-              <Text className={`font-medium ${textClass}`}>
-                {option}
+            <View key={qIndex} className="bg-white mx-6 p-6 rounded-3xl shadow-sm border border-gray-100 mb-5">
+              <Text className="text-xs font-bold uppercase tracking-wider text-moss mb-2">
+                Question {qIndex + 1} of {questions.length}
               </Text>
-            </TouchableOpacity>
+              <Text className="text-lg font-bold text-charcoal mb-5 leading-tight">
+                {question.q}
+              </Text>
+
+              {question.options.map((option, idx) => {
+                const isSelected = selection === option;
+                const isActualAnswer = option === question.answer;
+
+                let borderClass = 'border-sage/20 bg-cream';
+                let textClass = 'text-slate';
+
+                if (showCorrectAnswer) {
+                  if (isActualAnswer) {
+                    borderClass = 'border-moss bg-green-50 border-2';
+                    textClass = 'text-moss font-bold';
+                  } else if (isSelected) {
+                    borderClass = 'border-red-500 bg-red-50';
+                    textClass = 'text-red-600';
+                  }
+                } else if (isSelected) {
+                  if (isIncorrect) {
+                    borderClass = 'border-red-500 bg-red-50';
+                    textClass = 'text-red-600 font-bold';
+                  } else {
+                    borderClass = 'border-moss/50 bg-blue-50';
+                    textClass = 'text-moss font-bold';
+                  }
+                }
+
+                return (
+                  <TouchableOpacity
+                    key={idx}
+                    onPress={() => handleOptionSelect(qIndex, option)}
+                    className={`p-4 rounded-xl mb-3 border ${borderClass}`}
+                  >
+                    <Text className={`font-medium ${textClass}`}>
+                      {option}
+                    </Text>
+                  </TouchableOpacity>
+                );
+              })}
+
+              {isIncorrect && (
+                <View className="bg-red-50 p-3 rounded-xl mt-1 border border-red-200">
+                  <Text className="text-red-600 font-bold text-center text-xs">
+                    Incorrect. {2 - qAttempts} attempt(s) left.
+                  </Text>
+                </View>
+              )}
+
+              {showCorrectAnswer && (
+                <View className="bg-green-50 p-3 rounded-xl mt-1 border border-green-200">
+                  <Text className="text-green-700 font-bold text-center text-xs">
+                    Max attempts reached. See correct answer above.
+                  </Text>
+                </View>
+              )}
+            </View>
           );
         })}
 
-        {isIncorrect && (
-          <View className="bg-red-50 p-4 rounded-xl mt-2 border border-red-200">
-            <Text className="text-red-600 font-bold text-center">
-              Incorrect. {2 - attempts} attempt(s) left.
-            </Text>
+        {/* Footer Submit */}
+        <View className="pt-2 pb-10">
+          <View style={{ height: 6, flexDirection: 'row', width: '100%', marginBottom: 20 }}>
+            <View style={{ flex: 1, backgroundColor: '#0B5B31' }} />
+            <View style={{ width: 0, height: 0, borderTopWidth: 6, borderTopColor: '#0B5B31', borderRightWidth: 6, borderRightColor: 'transparent', marginLeft: -1 }} />
+            <View style={{ width: 4, height: 6, backgroundColor: 'transparent' }} />
+            <View style={{ width: 0, height: 0, borderBottomWidth: 6, borderBottomColor: '#D32F2F', borderLeftWidth: 6, borderLeftColor: 'transparent', marginRight: -1 }} />
+            <View style={{ flex: 1, backgroundColor: '#D32F2F' }} />
           </View>
-        )}
 
-        {showCorrectAnswer && (
-          <View className="bg-green-50 p-4 rounded-xl mt-2 border border-green-200">
-            <Text className="text-green-700 font-bold text-center">
-              Max attempts reached. See correct answer above.
-            </Text>
+          <View className="px-6">
+            <TouchableOpacity 
+              disabled={!allAnswered || submitting}
+              onPress={handleSubmitAll}
+              className={`py-4 rounded-xl items-center w-full ${(!allAnswered || submitting) ? 'bg-primary-300' : 'bg-[#D32F2F]'}`}
+            >
+              <Text className="text-white font-bold text-lg">
+                {submitting ? 'Submitting...' : Object.values(revealedMap).some(Boolean) && !Object.values(incorrectMap).some(Boolean) ? 'Finish Module' : 'Submit Quiz'}
+              </Text>
+            </TouchableOpacity>
           </View>
-        )}
-      </View>
-
-      {/* Footer Navigation */}
-      <View className="flex-1 justify-end pb-16">
-        {/* Decorative Brand Line - Above Button */}
-        <View style={{ height: 6, flexDirection: 'row', width: '100%', marginBottom: 20 }}>
-          <View style={{ flex: 1, backgroundColor: '#0B5B31' }} />
-          <View style={{ width: 0, height: 0, borderTopWidth: 6, borderTopColor: '#0B5B31', borderRightWidth: 6, borderRightColor: 'transparent', marginLeft: -1 }} />
-          <View style={{ width: 4, height: 6, backgroundColor: 'transparent' }} />
-          <View style={{ width: 0, height: 0, borderBottomWidth: 6, borderBottomColor: '#D32F2F', borderLeftWidth: 6, borderLeftColor: 'transparent', marginRight: -1 }} />
-          <View style={{ flex: 1, backgroundColor: '#D32F2F' }} />
         </View>
-
-        <View className="px-6">
-          <TouchableOpacity 
-            disabled={(!currentSelection && !showCorrectAnswer) || submitting}
-            onPress={handleNext}
-            className={`py-4 rounded-xl items-center w-full ${((!currentSelection && !showCorrectAnswer) || submitting) ? 'bg-primary-300' : 'bg-[#D32F2F]'}`}
-          >
-            <Text className="text-white font-bold text-lg">
-              {submitting ? 'Submitting...' : currentQIndex === questions.length - 1 ? 'Finish Module' : 'Check & Next'}
-            </Text>
-          </TouchableOpacity>
-        </View>
-      </View>
+      </ScrollView>
 
       <StatusModal
         visible={showStatusModal}

@@ -975,6 +975,35 @@ async def change_password(payload: ChangePasswordRequest, user_id: str = Depends
         
     return {"status": "success", "message": "Password changed successfully."}
 
+async def post_cashfree_with_retry(url: str, headers: dict, data: dict, retries: int = 2) -> httpx.Response:
+    """Calls Cashfree verification API with automatic retry on transient 502/503/504 or timeouts."""
+    import asyncio
+    last_response = None
+    for attempt in range(retries + 1):
+        try:
+            async with httpx.AsyncClient(timeout=30.0) as client:
+                response = await client.post(url, headers=headers, json=data)
+            if response.status_code not in (502, 503, 504):
+                return response
+            last_response = response
+            print(f"[CASHFREE RETRY] Status {response.status_code} on attempt {attempt + 1} for {url}")
+        except httpx.TimeoutException:
+            print(f"[CASHFREE TIMEOUT] Attempt {attempt + 1} timed out for {url}")
+            if attempt == retries:
+                raise HTTPException(
+                    status_code=503,
+                    detail="Verification server is temporarily unavailable. Please upload your document photo as a backup."
+                )
+        if attempt < retries:
+            await asyncio.sleep(1.5)
+
+    # All retries exhausted on 502/503/504
+    raise HTTPException(
+        status_code=503,
+        detail=f"Cashfree ({last_response.status_code}): Verification server is temporarily unavailable. Please upload your document photo as a backup."
+    )
+
+
 @router.post("/kyc/aadhaar/send-otp")
 async def kyc_aadhaar_send_otp(payload: AadhaarSendOTPRequest):
     CASHFREE_CLIENT_ID = os.getenv("CASHFREE_CLIENT_ID", "")
@@ -993,28 +1022,25 @@ async def kyc_aadhaar_send_otp(payload: AadhaarSendOTPRequest):
     }
     
     try:
-        async with httpx.AsyncClient(timeout=60.0) as client:
-            response = await client.post(url, headers=headers, json=data)
-            if response.status_code == 200:
-                res_data = response.json()
-                print(f"[CASHFREE AADHAAR OTP SUCCESS] Mobile (Signup/User): {payload.mobile_number or 'Not provided'} | Cashfree/UIDAI Response: {json.dumps(res_data)}")
-                return res_data
-            else:
-                print(f"[CASHFREE AADHAAR OTP ERROR] Mobile (Signup/User): {payload.mobile_number or 'Not provided'} | Status: {response.status_code} | URL: {url} | Body: {response.text}")
-                try:
-                    error_data = response.json()
-                    error_msg = error_data.get("message") or error_data.get("subCode") or "Verification failed"
-                except:
-                    error_msg = response.text
-                raise HTTPException(status_code=400, detail=f"Cashfree ({response.status_code}): {error_msg}")
-    except httpx.TimeoutException:
-        print(f"[CASHFREE AADHAAR OTP TIMEOUT] Request timed out contacting Cashfree/UIDAI at {url}")
-        raise HTTPException(status_code=504, detail="UIDAI / Cashfree service timed out. Please try again in a few moments.")
+        response = await post_cashfree_with_retry(url, headers, data)
+        if response.status_code == 200:
+            res_data = response.json()
+            print(f"[CASHFREE AADHAAR OTP SUCCESS] Mobile (Signup/User): {payload.mobile_number or 'Not provided'} | Cashfree/UIDAI Response: {json.dumps(res_data)}")
+            return res_data
+        else:
+            print(f"[CASHFREE AADHAAR OTP ERROR] Mobile (Signup/User): {payload.mobile_number or 'Not provided'} | Status: {response.status_code} | URL: {url} | Body: {response.text}")
+            try:
+                error_data = response.json()
+                error_msg = error_data.get("message") or error_data.get("subCode") or "Verification failed"
+            except:
+                error_msg = response.text
+            status_out = 409 if response.status_code == 409 else 400
+            raise HTTPException(status_code=status_out, detail=f"Cashfree ({response.status_code}): {error_msg}")
     except HTTPException:
         raise
     except Exception as e:
         print(f"[CASHFREE AADHAAR OTP EXCEPTION] {str(e)}")
-        raise HTTPException(status_code=500, detail=f"Aadhaar OTP request error: {str(e)}")
+        raise HTTPException(status_code=503, detail=f"Aadhaar OTP service unavailable: {str(e)}")
 
 @router.post("/kyc/aadhaar/verify-otp")
 async def kyc_aadhaar_verify_otp(payload: AadhaarVerifyOTPRequest):
@@ -1035,27 +1061,24 @@ async def kyc_aadhaar_verify_otp(payload: AadhaarVerifyOTPRequest):
     }
     
     try:
-        async with httpx.AsyncClient(timeout=60.0) as client:
-            response = await client.post(url, headers=headers, json=data)
-            if response.status_code == 200:
-                print(f"[CASHFREE AADHAAR VERIFY SUCCESS] Status: {response.status_code} | Body: {response.text}")
-                return response.json()
-            else:
-                print(f"[CASHFREE AADHAAR VERIFY ERROR] Status: {response.status_code} | URL: {url} | Body: {response.text}")
-                try:
-                    error_data = response.json()
-                    error_msg = error_data.get("message") or error_data.get("subCode") or "OTP Verification failed"
-                except:
-                    error_msg = response.text
-                raise HTTPException(status_code=400, detail=f"Cashfree ({response.status_code}): {error_msg}")
-    except httpx.TimeoutException:
-        print(f"[CASHFREE AADHAAR VERIFY TIMEOUT] Request timed out contacting Cashfree/UIDAI at {url}")
-        raise HTTPException(status_code=504, detail="UIDAI verification service timed out while validating OTP. Please retry.")
+        response = await post_cashfree_with_retry(url, headers, data)
+        if response.status_code == 200:
+            print(f"[CASHFREE AADHAAR VERIFY SUCCESS] Status: {response.status_code} | Body: {response.text}")
+            return response.json()
+        else:
+            print(f"[CASHFREE AADHAAR VERIFY ERROR] Status: {response.status_code} | URL: {url} | Body: {response.text}")
+            try:
+                error_data = response.json()
+                error_msg = error_data.get("message") or error_data.get("subCode") or "OTP Verification failed"
+            except:
+                error_msg = response.text
+            status_out = 409 if response.status_code == 409 else 400
+            raise HTTPException(status_code=status_out, detail=f"Cashfree ({response.status_code}): {error_msg}")
     except HTTPException:
         raise
     except Exception as e:
         print(f"[CASHFREE AADHAAR VERIFY EXCEPTION] {str(e)}")
-        raise HTTPException(status_code=500, detail=f"Aadhaar verification error: {str(e)}")
+        raise HTTPException(status_code=503, detail=f"Aadhaar verification service unavailable: {str(e)}")
 
 @router.post("/kyc/pan/verify")
 async def kyc_pan_verify(payload: PanVerifyRequest):
@@ -1077,28 +1100,25 @@ async def kyc_pan_verify(payload: PanVerifyRequest):
         data["name"] = payload.name.strip()
         
     try:
-        async with httpx.AsyncClient(timeout=60.0) as client:
-            response = await client.post(url, headers=headers, json=data)
-            if response.status_code == 200:
-                res_json = response.json()
-                print(f"[CASHFREE PAN SUCCESS] Status: {response.status_code} | Body: {response.text}")
-                if res_json.get("valid") is False or res_json.get("status") == "INVALID":
-                    raise HTTPException(status_code=400, detail=res_json.get("message") or "Invalid PAN Card.")
-                return res_json
-            else:
-                print(f"[CASHFREE PAN ERROR] Status: {response.status_code} | URL: {url} | Body: {response.text}")
-                try:
-                    error_data = response.json()
-                    error_msg = error_data.get("message") or error_data.get("subCode") or "PAN verification failed"
-                except:
-                    error_msg = response.text
-                raise HTTPException(status_code=400, detail=f"Cashfree ({response.status_code}): {error_msg}")
-    except httpx.TimeoutException:
-        print(f"[CASHFREE PAN TIMEOUT] Request timed out contacting Cashfree at {url}")
-        raise HTTPException(status_code=504, detail="Cashfree PAN verification timed out. Please retry.")
+        response = await post_cashfree_with_retry(url, headers, data)
+        if response.status_code == 200:
+            res_json = response.json()
+            print(f"[CASHFREE PAN SUCCESS] Status: {response.status_code} | Body: {response.text}")
+            if res_json.get("valid") is False or res_json.get("status") == "INVALID":
+                raise HTTPException(status_code=400, detail=res_json.get("message") or "Invalid PAN Card.")
+            return res_json
+        else:
+            print(f"[CASHFREE PAN ERROR] Status: {response.status_code} | URL: {url} | Body: {response.text}")
+            try:
+                error_data = response.json()
+                error_msg = error_data.get("message") or error_data.get("subCode") or "PAN verification failed"
+            except:
+                error_msg = response.text
+            status_out = 409 if response.status_code == 409 else 400
+            raise HTTPException(status_code=status_out, detail=f"Cashfree ({response.status_code}): {error_msg}")
     except HTTPException:
         raise
     except Exception as e:
         print(f"[CASHFREE PAN EXCEPTION] {str(e)}")
-        raise HTTPException(status_code=500, detail=f"PAN verification error: {str(e)}")
+        raise HTTPException(status_code=503, detail=f"PAN verification service unavailable: {str(e)}")
 

@@ -29,12 +29,14 @@ export default function DocumentsScreen() {
   const [aadhaarOtp, setAadhaarOtp] = useState('');
   const [aadhaarRefId, setAadhaarRefId] = useState('');
   const [isAadhaarVerified, setIsAadhaarVerified] = useState(false);
+  const [aadhaarFallbackAvailable, setAadhaarFallbackAvailable] = useState(false);
   const [showAadhaarOtpInput, setShowAadhaarOtpInput] = useState(false);
   const [aadhaarLoading, setAadhaarLoading] = useState(false);
 
   // PAN Verification States
   const [panNumber, setPanNumber] = useState('');
   const [isPanVerified, setIsPanVerified] = useState(false);
+  const [panFallbackAvailable, setPanFallbackAvailable] = useState(false);
   const [panRegisteredName, setPanRegisteredName] = useState('');
   const [panLoading, setPanLoading] = useState(false);
 
@@ -61,12 +63,16 @@ export default function DocumentsScreen() {
   ];
 
   const getDoc = (name: string) => documents.find(d => d.doc_name === name);
+  const aadhaarFallbackDoc = getDoc('Aadhar Card');
+  const panFallbackDoc = getDoc('PAN Card');
+  const isAadhaarDone = isAadhaarVerified || !!aadhaarFallbackDoc;
+  const isPanDone = isPanVerified || !!panFallbackDoc;
 
   // Progress Calculation
   const totalSteps = 4;
   let completedSteps = 0;
-  if (isAadhaarVerified) completedSteps++;
-  if (isPanVerified) completedSteps++;
+  if (isAadhaarDone) completedSteps++;
+  if (isPanDone) completedSteps++;
   if (getDoc('Certification/Marksheet')) completedSteps++;
   if (getDoc('Live Photo')) completedSteps++;
 
@@ -88,6 +94,9 @@ export default function DocumentsScreen() {
       Alert.alert('OTP Sent', 'An OTP has been sent to your Aadhaar-registered mobile number.');
     } catch (error: any) {
       console.error(error);
+      if (error.response?.status >= 500 || error.response?.status === 409 || !error.response) {
+        setAadhaarFallbackAvailable(true);
+      }
       setErrors(prev => ({ ...prev, aadhaar: error.response?.data?.detail || 'Failed to send OTP.' }));
     } finally {
       setAadhaarLoading(false);
@@ -111,6 +120,9 @@ export default function DocumentsScreen() {
       Alert.alert('Verified', 'Aadhaar verified successfully!');
     } catch (error: any) {
       console.error(error);
+      if (error.response?.status >= 500 || error.response?.status === 409 || !error.response) {
+        setAadhaarFallbackAvailable(true);
+      }
       setErrors(prev => ({ ...prev, aadhaar_otp: error.response?.data?.detail || 'Failed to verify OTP.' }));
     } finally {
       setAadhaarLoading(false);
@@ -144,6 +156,9 @@ export default function DocumentsScreen() {
       Alert.alert('Verified', response.data.message || 'PAN Card verified successfully!');
     } catch (error: any) {
       console.error(error);
+      if (error.response?.status >= 500 || !error.response) {
+        setPanFallbackAvailable(true);
+      }
       setErrors(prev => ({ ...prev, pan: error.response?.data?.detail || 'Failed to verify PAN.' }));
     } finally {
       setPanLoading(false);
@@ -199,13 +214,13 @@ export default function DocumentsScreen() {
     let hasError = false;
     const newErrors: Record<string, string> = {};
 
-    if (!isAadhaarVerified) {
-      newErrors['aadhaar'] = 'Aadhaar verification is required';
+    if (!isAadhaarDone) {
+      newErrors['aadhaar'] = 'Aadhaar verification (or Masked Aadhaar upload) is required';
       hasError = true;
     }
 
-    if (!isPanVerified) {
-      newErrors['pan'] = 'PAN verification is required';
+    if (!isPanDone) {
+      newErrors['pan'] = 'PAN verification (or PAN photo upload) is required';
       hasError = true;
     }
 
@@ -238,21 +253,25 @@ export default function DocumentsScreen() {
         type: d.type
       }));
       
-      documentsMetadata.push({
-        filename: 'aadhaar_verified_via_otp',
-        doc_name: 'Aadhar Card',
-        doc_number: aadhaarNumber.replace(/\s+/g, ''),
-        uri: '',
-        type: 'verification'
-      });
+      if (isAadhaarVerified) {
+        documentsMetadata.push({
+          filename: 'aadhaar_verified_via_otp',
+          doc_name: 'Aadhar Card',
+          doc_number: aadhaarNumber.replace(/\s+/g, ''),
+          uri: '',
+          type: 'verification'
+        });
+      }
 
-      documentsMetadata.push({
-        filename: 'pan_verified_via_api',
-        doc_name: 'PAN Card',
-        doc_number: panNumber.trim().toUpperCase(),
-        uri: '',
-        type: 'verification'
-      });
+      if (isPanVerified) {
+        documentsMetadata.push({
+          filename: 'pan_verified_via_api',
+          doc_name: 'PAN Card',
+          doc_number: panNumber.trim().toUpperCase(),
+          uri: '',
+          type: 'verification'
+        });
+      }
 
       await apiClient.post('/auth/send-otp', { mobile_number: mobile });
       
@@ -281,6 +300,47 @@ export default function DocumentsScreen() {
       <View style={{ height: 4, flexDirection: 'row', width: '100%' }}>
         <View style={{ flex: 1, backgroundColor: '#10472B' }} />
         <View style={{ width: 60, backgroundColor: '#D32F2F' }} />
+      </View>
+
+      {/* Top Navigation: Back & Discard */}
+      <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 20, paddingTop: 12, paddingBottom: 4 }}>
+        <TouchableOpacity
+          onPress={() => router.back()}
+          style={{ flexDirection: 'row', alignItems: 'center', paddingVertical: 6, paddingRight: 12 }}
+        >
+          <MaterialCommunityIcons name="arrow-left" size={20} color="#1A1A1A" />
+          <Text style={{ color: '#1A1A1A', fontWeight: '600', fontSize: 14, marginLeft: 6 }}>Back</Text>
+        </TouchableOpacity>
+        <TouchableOpacity
+          onPress={() => {
+            Alert.alert(
+              'Discard Changes?',
+              'All information entered on this screen will be discarded and not saved.',
+              [
+                { text: 'Cancel', style: 'cancel' },
+                {
+                  text: 'Discard',
+                  style: 'destructive',
+                  onPress: () => {
+                    setAadhaarNumber('');
+                    setAadhaarOtp('');
+                    setIsAadhaarVerified(false);
+                    setAadhaarFallbackAvailable(false);
+                    setPanNumber('');
+                    setIsPanVerified(false);
+                    setPanFallbackAvailable(false);
+                    setDocuments([]);
+                    setDocNumbers({});
+                    router.back();
+                  },
+                },
+              ]
+            );
+          }}
+          style={{ paddingVertical: 6, paddingLeft: 12 }}
+        >
+          <Text style={{ color: '#D32F2F', fontWeight: '700', fontSize: 14 }}>Discard</Text>
+        </TouchableOpacity>
       </View>
 
       <ScrollView 
@@ -536,6 +596,34 @@ export default function DocumentsScreen() {
                   )}
                 </TouchableOpacity>
               )}
+
+              {aadhaarFallbackAvailable && (
+                <TouchableOpacity
+                  onPress={() => pickImage('Aadhar Card')}
+                  style={{
+                    marginTop: 10,
+                    backgroundColor: aadhaarFallbackDoc ? '#E8F5E9' : '#FFF8E1',
+                    borderWidth: 1,
+                    borderColor: aadhaarFallbackDoc ? '#A7D7B5' : '#FFE082',
+                    height: 44,
+                    borderRadius: 12,
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    flexDirection: 'row',
+                    paddingHorizontal: 12
+                  }}
+                >
+                  <MaterialCommunityIcons
+                    name={aadhaarFallbackDoc ? 'check-circle' : 'upload'}
+                    size={18}
+                    color={aadhaarFallbackDoc ? '#10472B' : '#B45309'}
+                    style={{ marginRight: 6 }}
+                  />
+                  <Text style={{ color: aadhaarFallbackDoc ? '#10472B' : '#B45309', fontWeight: '700', fontSize: 13 }}>
+                    {aadhaarFallbackDoc ? 'Masked Aadhaar Uploaded (Tap to change)' : 'Server Busy — Upload Masked Aadhaar Photo'}
+                  </Text>
+                </TouchableOpacity>
+              )}
             </View>
           ) : (
             <View style={{ marginTop: 12, paddingTop: 10, borderTopWidth: 1, borderTopColor: '#F0F0F0', flexDirection: 'row', alignItems: 'center' }}>
@@ -668,6 +756,34 @@ export default function DocumentsScreen() {
                   </>
                 )}
               </TouchableOpacity>
+
+              {panFallbackAvailable && (
+                <TouchableOpacity
+                  onPress={() => pickImage('PAN Card')}
+                  style={{
+                    marginTop: 10,
+                    backgroundColor: panFallbackDoc ? '#E8F5E9' : '#FFF8E1',
+                    borderWidth: 1,
+                    borderColor: panFallbackDoc ? '#A7D7B5' : '#FFE082',
+                    height: 44,
+                    borderRadius: 12,
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    flexDirection: 'row',
+                    paddingHorizontal: 12
+                  }}
+                >
+                  <MaterialCommunityIcons
+                    name={panFallbackDoc ? 'check-circle' : 'upload'}
+                    size={18}
+                    color={panFallbackDoc ? '#10472B' : '#B45309'}
+                    style={{ marginRight: 6 }}
+                  />
+                  <Text style={{ color: panFallbackDoc ? '#10472B' : '#B45309', fontWeight: '700', fontSize: 13 }}>
+                    {panFallbackDoc ? 'PAN Card Uploaded (Tap to change)' : 'Server Busy — Upload PAN Card Photo'}
+                  </Text>
+                </TouchableOpacity>
+              )}
             </View>
           ) : (
             <View style={{ marginTop: 12, paddingTop: 10, borderTopWidth: 1, borderTopColor: '#F0F0F0' }}>
